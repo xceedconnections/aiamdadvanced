@@ -68,6 +68,9 @@ _MACHINE_RE = re.compile(
     r"been\s+forwarded\s+to|it'?s\s+been\s+forwarded|"
     r"automatic\s+voice\s+message|automated\s+voice\s+message|"
     r"your\s+call\s+has\s+been\s+forwarded|try\s+again\s+later|"
+    # Tiny/base often stop after the first words, and hear "call" as "cool".
+    # "Your cool has been." is the carrier voicemail open, not a live answer.
+    r"your\s+(call|cool|cold|called|calls)\s+has\s+been|"
     r"call\s+back\s+later|mailbox\s+is\s+full|mail\s*box\s+(is\s+)?full|"
     r"is\s+full\s+and|full\s+and\s+there\s+is\s+not|there\s+is\s+no\s+(more\s+)?"
     r"(room|space|storage)|"

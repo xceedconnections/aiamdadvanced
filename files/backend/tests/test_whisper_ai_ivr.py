@@ -38,6 +38,19 @@ class AiAssistantIvrCueTests(unittest.TestCase):
         self.assertEqual(status, "MACHINE")
         self.assertTrue(cue == "voicemail" or str(cue).startswith("custom_phrase"))
 
+    def test_your_cool_has_been_truncated_vm_is_machine(self):
+        for text in (
+            "Your cool has been.",
+            "Your call has been.",
+            "Your cool has been forwarded to voicemail.",
+        ):
+            status, _, cue = classify_transcript(text)
+            self.assertEqual(status, "MACHINE", msg=text)
+            self.assertTrue(
+                cue == "voicemail" or str(cue).startswith("custom_phrase"),
+                msg=text,
+            )
+
     def test_classic_leave_message_still_machine(self):
         status, _, cue = classify_transcript(
             "Please leave a message after the beep."
