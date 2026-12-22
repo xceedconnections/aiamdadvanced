@@ -159,6 +159,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def disable_portal_cache(request, call_next):
+    response = await call_next(request)
+    path = request.url.path or ""
+    if path == "/" or path.endswith(".php") or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
 app.include_router(auth.router)
 app.include_router(servers.router)
 app.include_router(analyze.router)

@@ -32,7 +32,7 @@ UPDATE_LOCK = Path("/opt/openamd/logs/web_update.lock")
 
 
 class UpdateApplyRequest(BaseModel):
-    confirm: str = Field("", max_length=64)
+    confirm: str = Field("", max_length=64, description="Ignored. Update starts immediately.")
 
 
 def _require_admin(user: User) -> None:
@@ -307,13 +307,30 @@ echo "=== $(date -Is) web update finished ==="
     helper.chmod(0o755)
     UPDATE_LOCK.write_text(str(time.time()), encoding="utf-8")
 
-    # Detach so restart does not kill the apply request mid-flight.
-    subprocess.Popen(  # noqa: S603
-        ["/bin/bash", str(helper)],
-        start_new_session=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    # openamd.service uses KillMode=control-group, so a child of uvicorn is
+    # killed when the helper runs `systemctl restart openamd`. Start the
+    # updater as its own systemd unit so GitHub pull + restart can finish.
+    unit = f"openamd-portal-update-{int(time.time())}"
+    launched = subprocess.run(  # noqa: S603
+        [
+            "systemd-run",
+            "--quiet",
+            "--collect",
+            f"--unit={unit}",
+            "/bin/bash",
+            str(helper),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    if launched.returncode != 0:
+        try:
+            UPDATE_LOCK.unlink(missing_ok=True)
+        except OSError:
+            pass
+        detail = (launched.stderr or launched.stdout or "systemd-run failed").strip()
+        raise HTTPException(status_code=500, detail=f"Could not start update: {detail}")
     return {
         "status": "started",
         "message": (
