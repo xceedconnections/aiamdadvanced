@@ -249,15 +249,10 @@ def update_status(user: User = Depends(get_current_user)):
 
 @router.post("/apply")
 def update_apply(
-    payload: UpdateApplyRequest,
     user: User = Depends(get_current_user),
+    payload: UpdateApplyRequest | None = None,
 ):
     _require_admin(user)
-    if str(payload.confirm or "").strip().upper() != "UPDATE":
-        raise HTTPException(
-            status_code=400,
-            detail='Type UPDATE to confirm (confirm="UPDATE")',
-        )
     if _update_busy():
         raise HTTPException(
             status_code=409,
@@ -295,7 +290,10 @@ echo "=== $(date -Is) web update start by portal ==="
 echo "Source: $SRC"
 cd "$SRC"
 find "$SRC" -type f -name '*.sh' -exec sed -i 's/\\r$//' {{}} + 2>/dev/null || true
-git fetch origin
+export GIT_TERMINAL_PROMPT=0
+export GIT_ASKPASS=/bin/true
+git remote set-url origin "https://github.com/{GITHUB_REPO}.git"
+git fetch origin {GITHUB_BRANCH}
 git checkout {GITHUB_BRANCH}
 git pull --ff-only origin {GITHUB_BRANCH}
 find "$SRC" -type f -name '*.sh' -exec sed -i 's/\\r$//' {{}} + 2>/dev/null || true

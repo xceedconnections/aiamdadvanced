@@ -3256,15 +3256,16 @@ async function loadUpdatePage() {
       statusText = "Local commit unknown";
     }
     if (badge) badge.textContent = statusText;
-    if (applyBtn) applyBtn.disabled = !canApply || !!data.busy;
+    const canPull = !!data.can_update && !data.busy;
+    if (applyBtn) applyBtn.disabled = !canPull;
     if (msg) {
-      msg.className = canApply ? "ok" : "hint";
+      msg.className = canApply || canPull ? "ok" : "hint";
       if (data.busy) {
         msg.textContent = "Update in progress — wait ~1 minute, then Refresh status.";
       } else if (canApply) {
         msg.textContent = "A newer commit is on GitHub. Click Update portal now.";
       } else if (data.up_to_date) {
-        msg.textContent = "This portal already matches GitHub main.";
+        msg.textContent = "This portal already matches GitHub main. You can still click Update to pull again.";
       } else if (!data.can_update) {
         msg.textContent =
           "Place a git clone at /root/aiamdadvanced (or set OPENAMD_SOURCE_DIR), then refresh.";
@@ -3284,30 +3285,14 @@ $("#update-refresh-btn")?.addEventListener("click", () => loadUpdatePage());
 
 $("#update-apply-btn")?.addEventListener("click", async () => {
   const msg = $("#update-msg");
-  if (
-    !confirm(
-      "Update this AIAMD portal from GitHub main?\n\n" +
-        "The service will restart. Stay on this page and refresh after ~1 minute."
-    )
-  ) {
-    return;
-  }
-  const typed = prompt("Type UPDATE to confirm portal self-update:", "");
-  if (String(typed || "").trim().toUpperCase() !== "UPDATE") {
-    if (msg) {
-      msg.className = "hint";
-      msg.textContent = "Update cancelled.";
-    }
-    return;
-  }
   if (msg) {
     msg.className = "hint";
-    msg.textContent = "Starting update…";
+    msg.textContent = "Starting update from GitHub…";
   }
   try {
     const data = await api("/api/system/update/apply", {
       method: "POST",
-      json: { confirm: "UPDATE" },
+      json: {},
     });
     if (msg) {
       msg.className = "ok";
