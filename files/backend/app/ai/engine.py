@@ -34,7 +34,7 @@ from app.locale_packs import resolve_locale_pack
 ENGINE_INFO = {
     "name": "OpenAMD Hybrid (VAD + Whisper + XGB + Score)",
     "model": "Silero VAD + Whisper phrases + XGBoost + Asterisk AMD + score",
-    "version": "6.2.0",
+    "version": "6.2.1",
     "runtime": "NumPy + SoundFile + ONNX (Silero) + Faster-Whisper + XGBoost",
 }
 
@@ -762,6 +762,7 @@ def _detect_beep(audio: np.ndarray, sr: int) -> Tuple[bool, float]:
     best_p97 = 0.0
     best_low = 0.0
     best_oob = 0.0
+    beep_windows = 0
     win = max(int(sr * 0.35), 256)
     hop = max(win // 2, 128)
     start = max(0, len(audio) - int(sr * 1.5))
@@ -770,6 +771,11 @@ def _detect_beep(audio: np.ndarray, sr: int) -> Tuple[bool, float]:
     for off in range(0, max(1, len(segment_full) - win + 1), hop):
         segment = segment_full[off : off + win]
         if len(segment) < win // 2:
+            continue
+        rms = float(np.sqrt(np.mean(segment.astype(np.float64) ** 2)))
+        # A leave-message tone is loud enough to hear. Tiny 880 Hz blips after
+        # a hello (RMS ~0.01) must not hard-lock MACHINE.
+        if rms < 0.035:
             continue
         window = np.hanning(len(segment))
         spectrum = np.abs(np.fft.rfft(segment * window))
@@ -784,6 +790,14 @@ def _detect_beep(audio: np.ndarray, sr: int) -> Tuple[bool, float]:
         oob_peak = float(np.max(oob)) if len(oob) else 0.0
         mean = float(np.mean(spectrum) + 1e-9)
         ratio = peak / mean
+        window_beep = (
+            ratio > 22.0
+            and peak > float(np.percentile(spectrum, 97)) * 0.90
+            and peak > low_peak * 2.5
+            and peak > oob_peak * 1.6
+        )
+        if window_beep:
+            beep_windows += 1
         if ratio > best_ratio:
             best_ratio = ratio
             best_peak = peak
@@ -794,9 +808,11 @@ def _detect_beep(audio: np.ndarray, sr: int) -> Tuple[bool, float]:
     if best_ratio <= 0:
         return False, 0.0
 
-    # Narrow leave-message tone: dominates mean, percentile, and speech formants
+    # Narrow leave-message tone: dominates mean, percentile, and speech formants.
+    # Require two overlapping windows so a 50 ms formant spike is not a beep.
     is_beep = (
-        best_ratio > 22.0
+        beep_windows >= 2
+        and best_ratio > 22.0
         and best_peak > best_p97 * 0.90
         and best_peak > best_low * 2.5
         and best_peak > best_oob * 1.6
@@ -804,6 +820,8 @@ def _detect_beep(audio: np.ndarray, sr: int) -> Tuple[bool, float]:
     conf = min(0.99, max(0.0, (best_ratio - 16.0) / 30.0))
     # Speech-like low formants → downgrade (do not hard-lock at 95%)
     if best_low > 0 and best_peak < best_low * 2.5:
+        conf = min(conf, 0.45)
+    if not is_beep:
         conf = min(conf, 0.45)
     return bool(is_beep), float(conf)
 

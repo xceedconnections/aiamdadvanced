@@ -213,6 +213,59 @@ def _tail_speech_ms(
     return max(0.0, (b - a) * 1000.0)
 
 
+def _last_voiced_second(
+    audio: np.ndarray,
+    sr: int,
+    *,
+    rms_thr: float = 0.014,
+    frame_ms: float = 20.0,
+) -> float:
+    """End time of the last 20 ms frame whose RMS looks like speech, not line noise."""
+    if audio is None or len(audio) == 0 or sr <= 0:
+        return 0.0
+    frame = max(1, int(sr * frame_ms / 1000.0))
+    n = len(audio) // frame
+    if n < 1:
+        rms = float(np.sqrt(np.mean(np.square(audio.astype(np.float64)))))
+        return (len(audio) / float(sr)) if rms >= rms_thr else 0.0
+    last = 0
+    for i in range(n):
+        chunk = audio[i * frame : (i + 1) * frame]
+        rms = float(np.sqrt(np.mean(np.square(chunk.astype(np.float64)))))
+        if rms >= rms_thr:
+            last = i + 1
+    return last * frame / float(sr)
+
+
+def _trim_spans_to_voiced_audio(
+    spans: List[Tuple[float, float]],
+    audio: np.ndarray,
+    sr: int,
+    *,
+    pad_s: float = 0.06,
+) -> List[Tuple[float, float]]:
+    """Drop Silero hangover after the waveform has already gone silent.
+
+    Threshold 0.4 often keeps a speech island open through comfort noise at the
+    end of a 4 s Record clip. That made a live hello look like a greeting still
+    playing at the cut.
+    """
+    if not spans:
+        return []
+    voiced_end = _last_voiced_second(audio, sr)
+    if voiced_end <= 0.0:
+        return list(spans)
+    limit = voiced_end + pad_s
+    trimmed: List[Tuple[float, float]] = []
+    for a, b in spans:
+        if a >= limit:
+            continue
+        b2 = min(float(b), limit)
+        if b2 - float(a) >= 0.05:
+            trimmed.append((float(a), b2))
+    return trimmed
+
+
 def _no_speech(error: str) -> Dict[str, Any]:
     return {
         "ok": False,
@@ -263,7 +316,9 @@ def analyze_speech(
 
     speech_probs = probs[mask] if np.any(mask) else np.array([], dtype=np.float32)
     spans = _speech_spans(mask, frame_ms)
-    clip_seconds = len(probs) * frame_ms / 1000.0
+    # Energy gate: Silero 0.4 can hold a tail open after the hello has ended.
+    spans = _trim_spans_to_voiced_audio(spans, audio, sr)
+    clip_seconds = max(len(probs) * frame_ms / 1000.0, len(audio) / float(sr or 1))
     return {
         "max_prob": float(np.max(probs)) if len(probs) else 0.0,
         "spans": [(round(a, 3), round(b, 3)) for a, b in spans],

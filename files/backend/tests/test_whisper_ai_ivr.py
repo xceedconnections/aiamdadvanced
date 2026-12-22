@@ -53,7 +53,7 @@ class AiAssistantIvrCueTests(unittest.TestCase):
         self.assertEqual(cue, "voicemail")
 
     def test_short_hello_remains_human(self):
-        for text in ("hello", "Hello.", "hi", "Hi.", "yeah", "Yeah.", "yes"):
+        for text in ("hello", "Hello.", "hi", "Hi.", "yeah", "Yeah.", "yes", "Hiya.", "Alright?"):
             status, conf, cue = classify_transcript(text)
             self.assertEqual(status, "HUMAN", msg=text)
             self.assertEqual(cue, "human_short", msg=text)

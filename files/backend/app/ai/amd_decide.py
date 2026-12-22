@@ -56,12 +56,16 @@ def _lone_word_then_silence(
     if len((transcript or "").split()) != 1:
         return False
     spans = _silero_spans(silero)
-    if not spans or len(spans) != 1:
+    if not spans:
         return False
-    start, end = spans[0]
-    if end - start > 0.7:
+    # Ignore click-length islands; a live hello is one short word.
+    speechy = [(a, b) for a, b in spans if (b - a) >= 0.12]
+    if len(speechy) != 1:
         return False
-    return start >= 0.3 and clip_seconds - end >= 0.4
+    start, end = speechy[0]
+    if end - start > 0.95:
+        return False
+    return start >= 0.25 and clip_seconds - end >= 0.25
 
 
 def _run_whisper(
@@ -278,9 +282,18 @@ def finalize_amd_decision(
         details["fax_detected"] = True
         return "FAX", max(conf, float(feats.get("fax_conf", 0.93) or 0.93), 0.93)
     if strong_beep:
-        details["amd_stage"] = "hard_beep"
-        details["fuse_note"] = "beep"
-        return "MACHINE", max(conf, 0.95)
+        # A short hello can throw a 1 kHz formant. If Silero only heard a brief
+        # island and the clip is not still talking, keep going to Whisper.
+        longest = float(silero.get("longest_speech_ms", 0.0) or 0.0) if silero.get("ok") else 0.0
+        tail = float(silero.get("tail_speech_ms", 0.0) or 0.0) if silero.get("ok") else 0.0
+        stock_humanish = float(feats.get("asterisk_amd_human", 0.0) or 0.0) >= 0.5
+        hello_shape = stock_humanish and 80.0 <= longest <= 900.0 and tail < 250.0
+        if hello_shape:
+            details["beep_ignored_short_hello"] = True
+        else:
+            details["amd_stage"] = "hard_beep"
+            details["fuse_note"] = "beep"
+            return "MACHINE", max(conf, 0.95)
     if float(feats.get("ringback", 0.0)) >= 0.5:
         details["amd_stage"] = "hard_ringback"
         details["fuse_note"] = "ringback_tone"
@@ -421,8 +434,14 @@ def finalize_amd_decision(
     # is waiting for an answer.
     tail_ms = float(silero.get("tail_speech_ms", 0.0) or 0.0) if silero.get("ok") else 0.0
     details["tail_speech_ms"] = round(tail_ms, 1)
-    if tail_ms >= TAIL_SPEECH_MACHINE_MS and not (
-        whisper_human and word_count <= TAIL_SPEECH_HUMAN_MAX_WORDS
+    longest_ms = float(silero.get("longest_speech_ms", 0.0) or 0.0) if silero.get("ok") else 0.0
+    # A live hello is a short island. Do not hang it as a greeting-cut even if
+    # Silero hung the tail open on line noise.
+    sparse_hello = 80.0 <= longest_ms < 900.0
+    if (
+        tail_ms >= TAIL_SPEECH_MACHINE_MS
+        and not sparse_hello
+        and not (whisper_human and word_count <= TAIL_SPEECH_HUMAN_MAX_WORDS)
     ):
         details["amd_stage"] = "speech_into_cut"
         details["fuse_note"] = "greeting_still_playing"

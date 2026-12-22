@@ -12,9 +12,9 @@ import unittest
 import numpy as np
 
 from app.ai.amd_decide import finalize_amd_decision
-from app.ai.engine import _detect_ringback, _is_voip_noise_burst
-from app.ai.silero_vad import _speech_spans, _tail_speech_ms
-from app.ai.whisper_amd import _select_speech
+from app.ai.engine import _detect_beep, _detect_ringback, _is_voip_noise_burst
+from app.ai.silero_vad import _speech_spans, _tail_speech_ms, _trim_spans_to_voiced_audio
+from app.ai.whisper_amd import _select_speech, classify_transcript
 
 
 def _decide(*, silero: dict, whisper: dict, stock: str = "HUMAN", blank=("BLANK", 0.95, "blank_silence")):
@@ -176,6 +176,30 @@ class GreetingStillPlayingTests(unittest.TestCase):
         self.assertEqual(_tail_speech_ms([(0.2, 2.0)], 3.0), 0.0)
         self.assertAlmostEqual(_tail_speech_ms([(0.2, 0.6), (1.4, 2.95)], 3.0), 1550.0, places=3)
 
+    def test_short_hello_with_false_silero_tail_stays_human(self):
+        # Production 138784: hello, then silence, but Silero held the tail open.
+        silero = _silero([(1.728, 2.432), (2.944, 4.032)], clip_seconds=4.06)
+        silero["longest_speech_ms"] = 480.0
+        silero["tail_speech_ms"] = 1088.0
+        status, _, details = _decide(
+            silero=silero,
+            whisper={"transcript": "", "cue": "none"},
+            stock="NOTSURE",
+        )
+        self.assertEqual(status, "HUMAN")
+        self.assertNotEqual(details.get("amd_stage"), "speech_into_cut")
+
+    def test_silero_hangover_after_silence_is_trimmed(self):
+        sr = 8000
+        audio = np.zeros(int(4.06 * sr), dtype=np.float32)
+        audio[int(1.73 * sr) : int(2.30 * sr)] = 0.35
+        trimmed = _trim_spans_to_voiced_audio(
+            [(1.728, 2.432), (2.944, 4.032)], audio, sr
+        )
+        self.assertTrue(trimmed)
+        self.assertLess(trimmed[-1][1], 2.50)
+        self.assertEqual(_tail_speech_ms(trimmed, 4.06), 0.0)
+
 
 class StockMachineTests(unittest.TestCase):
     def test_stock_machine_without_a_live_greeting_is_machine(self):
@@ -324,6 +348,43 @@ class WhisperInputTests(unittest.TestCase):
         clip = np.zeros(3 * sr, dtype=np.float32)
         out = _select_speech(clip, sr, [(0.5, 1.0), (1.4, 2.0)])
         self.assertAlmostEqual(len(out) / sr, 2.1, places=2)
+
+
+class BeepVersusHelloTests(unittest.TestCase):
+    def test_sustained_leave_message_tone_is_beep(self):
+        sr = 8000
+        t = np.arange(int(2.2 * sr)) / sr
+        audio = np.zeros_like(t, dtype=np.float32)
+        tone = t >= 1.4
+        audio[tone] = 0.25 * np.sin(2 * np.pi * 1000 * t[tone])
+        detected, conf = _detect_beep(audio, sr)
+        self.assertTrue(detected)
+        self.assertGreaterEqual(conf, 0.70)
+
+    def test_hello_formant_is_not_a_beep(self):
+        sr = 8000
+        t = np.arange(int(3.82 * sr)) / sr
+        audio = np.zeros_like(t, dtype=np.float32)
+        word = (t >= 1.38) & (t < 1.70)
+        tw = t[word]
+        audio[word] = 0.35 * (
+            np.sin(2 * np.pi * 440 * tw) + 0.6 * np.sin(2 * np.pi * 680 * tw)
+        )
+        # Tiny late blip like production 138794 — not a leave-message tone
+        blip = (t >= 2.75) & (t < 2.82)
+        audio[blip] = 0.02 * np.sin(2 * np.pi * 880 * t[blip])
+        detected, _ = _detect_beep(audio, sr)
+        self.assertFalse(detected)
+
+    def test_lone_zero_on_a_hello_length_clip_is_not_ivr(self):
+        status, _, cue = classify_transcript("Zero.", audio_seconds=3.2)
+        self.assertNotEqual(status, "MACHINE")
+        self.assertNotEqual(cue, "ivr_digits")
+
+    def test_digit_run_is_still_ivr(self):
+        status, _, cue = classify_transcript("0, 7, 3")
+        self.assertEqual(status, "MACHINE")
+        self.assertEqual(cue, "ivr_digits")
 
 
 class LateRingbackTests(unittest.TestCase):

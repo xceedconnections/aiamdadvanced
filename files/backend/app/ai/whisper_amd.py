@@ -128,8 +128,8 @@ _IVR_RE = re.compile(
 # _SHORT_APOLOGY_RE below.
 _HUMAN_RE = re.compile(
     r"\b("
-    r"hello+|hullo|hallo|halo|allo|yellow|"
-    r"hi|hey|yeah|yes|yep|yup|yo|speaking|"
+    r"hello+|hullo|hallo|halo|allo|yellow|ello|hiya|"
+    r"hi|hey|yeah|yes|yep|yup|yo|speaking|alright|all right|"
     r"who(?:'s|\s+is)\s+this|good\s+(morning|afternoon|evening)|"
     r"how\s+are\s+you|can\s+i\s+help|what'?s\s+up|go\s+ahead|"
     r"i'?m\s+here|who(?:'s|\s+is)\s+calling|who\s+is\s+it|"
@@ -254,9 +254,10 @@ def _is_digit_token(tok: str) -> bool:
 def is_number_readout(text: str) -> bool:
     """True when Whisper heard an IVR / CLI / account number being spoken.
 
-    Examples: '0'  'zero'  'Four, four, seven.'  '4, 4, 7, 4.'  'zero one two'
+    Examples: 'Four, four, seven.'  '4, 4, 7, 4.'  'zero one two'  '447'
 
-    Bare 'Oh.' / 'O' is NOT a digit — Tiny often mishears elderly 'hello' that way.
+    A lone '0' / 'zero' / 'five' is not a readout — Whisper often writes a
+    muffled hello that way. Bare 'Oh.' / 'O' is also not a digit.
     """
     raw = (text or "").strip()
     if not raw:
@@ -266,10 +267,11 @@ def is_number_readout(text: str) -> bool:
     # Lone "oh" / "o" → not a number (hello mishear)
     if len(toks) == 1 and toks[0] in _OH_AMBIGUOUS and not compact:
         return False
-    # Bare digit(s): "0", "00", "447"
-    if compact and len(toks) <= 1 and len(compact) >= 1:
-        return True
-    if len(toks) == 1 and _is_digit_token(toks[0]):
+    # A single digit / "zero" / "five" is often a muffled hello, not an IVR readout.
+    if len(toks) <= 1 and (len(compact) <= 1 or (len(toks) == 1 and _is_digit_token(toks[0]))):
+        return False
+    # Multi-digit compact forms: "00", "447"
+    if compact and len(toks) <= 1 and len(compact) >= 2:
         return True
     if len(toks) < 2:
         return len(compact) >= 3
@@ -418,10 +420,15 @@ def classify_transcript(
         return "MACHINE", max(0.94, float(probs.get("MACHINE", 0.5))), "ivr_digits"
     if re.search(r"\bplease\s+try\s+your\b", t, re.I) and not _HUMAN_RE.search(t):
         return "MACHINE", max(0.92, float(probs.get("MACHINE", 0.5))), "ivr_digits"
-    # Whisper often writes spoken "zero" as "There." on UK telephony
+    # Whisper often writes spoken "zero" as "There." on UK telephony.
+    # On a clip long enough to hold a hello, a lone "Zero." / "There." is not
+    # proof of an IVR; later stages can still send a real readout to AA.
     if re.fullmatch(r"\s*(there|their|they'?re|zero|nought|oh)\.?\s*", t, re.I):
-        if not is_hello_mishear(t, audio_seconds=audio_seconds):
-            return "MACHINE", max(0.9, float(probs.get("MACHINE", 0.5))), "ivr_digits"
+        if is_hello_mishear(t, audio_seconds=audio_seconds):
+            return "HUMAN", max(0.88, float(probs.get("HUMAN", 0.5))), "human_short"
+        if audio_seconds is not None and float(audio_seconds) >= 1.05:
+            return None, 0.0, "none"
+        return "MACHINE", max(0.9, float(probs.get("MACHINE", 0.5))), "ivr_digits"
     # Explicit AI / recording cues even when greeting word is present
     if re.search(
         r"\b(i'?m\s+an\s+ai|i\s+am\s+an\s+ai|ai\s+assistant|virtual\s+assistant|"
@@ -692,23 +699,32 @@ def _transcribe_clip(
                 min_silence_duration_ms=250,
                 speech_pad_ms=120,
             )
-        segments, info = model.transcribe(clip, **kwargs)
-        text_parts = []
-        for seg in segments:
-            if seg.text:
-                # Drop very low-confidence segments when available
+        def _decode(decode_kwargs: Dict[str, Any], *, drop_ns: float, drop_lp: float) -> Tuple[str, Any]:
+            segments, info_local = model.transcribe(clip, **decode_kwargs)
+            parts = []
+            for seg in segments:
+                if not seg.text:
+                    continue
                 avg_logprob = getattr(seg, "avg_logprob", None)
                 no_speech = getattr(seg, "no_speech_prob", None)
-                if no_speech is not None and float(no_speech) > 0.7:
+                if no_speech is not None and float(no_speech) > drop_ns:
                     continue
-                if avg_logprob is not None and float(avg_logprob) < -1.15:
+                if avg_logprob is not None and float(avg_logprob) < drop_lp:
                     continue
-                # Decoder stuck in a loop: confident, and meaningless
                 ratio = getattr(seg, "compression_ratio", None)
                 if ratio is not None and float(ratio) > _MAX_COMPRESSION_RATIO:
                     continue
-                text_parts.append(seg.text.strip())
-        text = " ".join(text_parts).strip()
+                parts.append(seg.text.strip())
+            return " ".join(parts).strip(), info_local
+
+        text, info = _decode(kwargs, drop_ns=0.7, drop_lp=-1.15)
+        # UK telephony hellos often come back empty / "Any" on the first pass.
+        if not text and speech_seconds and speech_seconds >= 0.35:
+            retry = dict(kwargs)
+            retry["beam_size"] = max(int(beam), 3)
+            retry["best_of"] = retry["beam_size"]
+            retry["no_speech_threshold"] = 0.72
+            text, info = _decode(retry, drop_ns=0.82, drop_lp=-1.35)
     except Exception as exc:
         return "", None, {"whisper_ok": False, "error": str(exc)}
 
