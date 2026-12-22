@@ -3304,14 +3304,19 @@ $("#update-apply-btn")?.addEventListener("click", async () => {
     const poll = setInterval(async () => {
       tries += 1;
       try {
-        const h = await fetch("/api/health", { cache: "no-store" }).then((r) => r.json());
-        if (h && h.status) {
+        const status = await api("/api/system/update/status");
+        if (!status.busy) {
           clearInterval(poll);
           if (msg) {
             msg.className = "ok";
             msg.textContent = "Portal is back online. Refreshing status…";
           }
           loadUpdatePage();
+          return;
+        }
+        if (msg) {
+          msg.className = "hint";
+          msg.textContent = `Update still running… (${tries})`;
         }
       } catch (_) {
         if (msg) {
