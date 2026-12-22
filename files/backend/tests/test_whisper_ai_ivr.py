@@ -33,6 +33,11 @@ class AiAssistantIvrCueTests(unittest.TestCase):
         status, _, _ = classify_transcript("Your call may be recorded for quality.")
         self.assertEqual(status, "MACHINE")
 
+    def test_person_youre_cool_mishear_is_machine(self):
+        status, _, cue = classify_transcript("The person you're cool")
+        self.assertEqual(status, "MACHINE")
+        self.assertTrue(cue == "voicemail" or str(cue).startswith("custom_phrase"))
+
     def test_classic_leave_message_still_machine(self):
         status, _, cue = classify_transcript(
             "Please leave a message after the beep."

@@ -56,7 +56,7 @@ _MACHINE_RE = re.compile(
     r"you\s+have\s+reached\s+(the\s+)?(voicemail|mailbox|message)|"
     # Classic carrier VM: "The person you're calling…" (Tiny: passion/party/portion)
     r"the\s+(person|passion|party|portion|passenger|persons?)\s+"
-    r"you(?:'re|\s+are|\s+have)?\s*(calling|called|call)|"
+    r"you(?:'re|\s+are|\s+have)?\s*(calling|called|call|cool)|"
     r"you(?:'re|\s+are)\s+calling|"
     # "You have reached. Mail." / "you've reached the voicemail of…"
     r"you\s+have\s+reached|you'?ve\s+reached|you\s+reached|"
@@ -426,7 +426,9 @@ def classify_transcript(
     if re.fullmatch(r"\s*(there|their|they'?re|zero|nought|oh)\.?\s*", t, re.I):
         if is_hello_mishear(t, audio_seconds=audio_seconds):
             return "HUMAN", max(0.88, float(probs.get("HUMAN", 0.5))), "human_short"
-        if audio_seconds is not None and float(audio_seconds) >= 1.05:
+        # Missing duration must not assume a truncated IVR digit. Live AMD clips
+        # that hold a hello are longer than 1 s; only a sub-second fragment stays IVR.
+        if audio_seconds is None or float(audio_seconds) >= 1.05:
             return None, 0.0, "none"
         return "MACHINE", max(0.9, float(probs.get("MACHINE", 0.5))), "ivr_digits"
     # Explicit AI / recording cues even when greeting word is present

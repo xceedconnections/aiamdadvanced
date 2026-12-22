@@ -63,7 +63,7 @@ def _lone_word_then_silence(
     if len(speechy) != 1:
         return False
     start, end = speechy[0]
-    if end - start > 0.95:
+    if end - start > 1.05:
         return False
     return start >= 0.25 and clip_seconds - end >= 0.25
 
@@ -375,7 +375,10 @@ def finalize_amd_decision(
         try:
             from app.ai.whisper_amd import classify_transcript
 
-            re_st, re_conf, re_cue = classify_transcript(transcript)
+            re_st, re_conf, re_cue = classify_transcript(
+                transcript,
+                audio_seconds=float(feats.get("duration", 0.0) or 0.0) or None,
+            )
             if re_st == "MACHINE" or _machine_cue(re_cue):
                 cue = re_cue or "voicemail"
                 w_status = "MACHINE"

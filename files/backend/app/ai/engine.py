@@ -34,7 +34,7 @@ from app.locale_packs import resolve_locale_pack
 ENGINE_INFO = {
     "name": "OpenAMD Hybrid (VAD + Whisper + XGB + Score)",
     "model": "Silero VAD + Whisper phrases + XGBoost + Asterisk AMD + score",
-    "version": "6.2.1",
+    "version": "6.2.2",
     "runtime": "NumPy + SoundFile + ONNX (Silero) + Faster-Whisper + XGBoost",
 }
 
@@ -1575,7 +1575,9 @@ def analyze_audio(
 
             whisper_non_human = is_number_readout(w_text)
             if not whisper_non_human:
-                w_status, _, w_cue2 = classify_transcript(w_text)
+                w_status, _, w_cue2 = classify_transcript(
+                    w_text, audio_seconds=float(feats.get("duration") or 0.0) or None
+                )
                 if w_status == "MACHINE" or w_cue2 in ("voicemail", "ivr_digits", "ivr") or str(
                     w_cue2
                 ).startswith("custom_phrase"):

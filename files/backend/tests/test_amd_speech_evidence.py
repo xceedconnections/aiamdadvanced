@@ -380,6 +380,10 @@ class BeepVersusHelloTests(unittest.TestCase):
         status, _, cue = classify_transcript("Zero.", audio_seconds=3.2)
         self.assertNotEqual(status, "MACHINE")
         self.assertNotEqual(cue, "ivr_digits")
+        # Reclassify without duration used to turn a live hello into IVR.
+        status, _, cue = classify_transcript("Zero.")
+        self.assertNotEqual(status, "MACHINE")
+        self.assertNotEqual(cue, "ivr_digits")
 
     def test_digit_run_is_still_ivr(self):
         status, _, cue = classify_transcript("0, 7, 3")
